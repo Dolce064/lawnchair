@@ -31,6 +31,18 @@ jobs:
           command -v sdkmanager
           sdkmanager --install 'platforms;android-37.2' 'build-tools;37.0.0'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Check drawer layout logic
+        shell: bash
+        run: |
+          set -euo pipefail
+          if command -v kotlinc >/dev/null; then
+            kotlinc lawnchair/src/app/lawnchair/allapps/DrawerManualOrder.kt tools/manual-drawer-test/DrawerOrderTest.kt -include-runtime -d "$RUNNER_TEMP/drawer-order-test.jar"
+            java -jar "$RUNNER_TEMP/drawer-order-test.jar"
+            kotlinc lawnchair/src/app/lawnchair/allapps/DrawerColorLayout.kt tools/manual-drawer-test/DrawerColorLayoutTest.kt -include-runtime -d "$RUNNER_TEMP/drawer-color-test.jar"
+            java -jar "$RUNNER_TEMP/drawer-color-test.jar"
+          else
+            echo "::warning::Kotlin CLI not installed; standalone logic tests skipped."
+          fi
       - name: Build APK
         shell: bash
         run: |
