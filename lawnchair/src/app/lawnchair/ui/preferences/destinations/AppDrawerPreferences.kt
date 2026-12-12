@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.lawnchair.LawnchairLauncher
 import app.lawnchair.preferences.PreferenceAdapter
 import app.lawnchair.preferences.getAdapter
 import app.lawnchair.preferences.preferenceManager
@@ -43,6 +44,7 @@ import app.lawnchair.ui.preferences.LocalIsExpandedScreen
 import app.lawnchair.ui.preferences.components.AppDrawerHapticFeedbackPreference
 import app.lawnchair.ui.preferences.components.NavigationActionPreference
 import app.lawnchair.ui.preferences.components.colorpreference.ColorPreference
+import app.lawnchair.ui.preferences.components.controls.ClickablePreference
 import app.lawnchair.ui.preferences.components.controls.SliderPreference
 import app.lawnchair.ui.preferences.components.controls.SwitchPreference
 import app.lawnchair.ui.preferences.components.controls.SwitchPreferenceWithPreview
@@ -85,6 +87,17 @@ fun AppDrawerPreferences(
                             adapter = prefs.drawerManualOrder.getAdapter(),
                             label = stringResource(R.string.drawer_manual_order),
                             description = stringResource(R.string.drawer_manual_order_description),
+                        )
+                        ClickablePreference(
+                            label = stringResource(R.string.drawer_color_order),
+                            subtitle = stringResource(R.string.drawer_color_order_description),
+                            onClick = {
+                                prefs.batchEdit {
+                                    prefs.drawerColorOrder.set(true)
+                                    prefs.drawerManualOrder.set(true)
+                                }
+                                LawnchairLauncher.instance?.recreateIfNotScheduled()
+                            },
                         )
                     }
                 }
