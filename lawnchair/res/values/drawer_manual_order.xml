@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="drawer_manual_order">Manual app order</string>
-    <string name="drawer_manual_order_description">Long-press an app and choose Edit app layout, then drag icons. Turn off to return to alphabetical order.</string>
-    <string name="drawer_edit_order">Edit app layout</string>
-    <string name="drawer_edit_order_hint">Touch and hold an icon, then drag it. Press Back when finished.</string>
-    <string name="drawer_edit_order_done">App layout saved</string>
+    <string name="drawer_manual_order_description">Touch and hold an icon, then drag it to move it. Release without moving to open its usual menu. Turn off to return to alphabetical order.</string>
+    <string name="drawer_color_order">Arrange by color</string>
+    <string name="drawer_color_order_description">Automatically arrange the grid by icon color, brightness and harmony. Drag icons afterward to fine-tune the layout.</string>
 </resources>
