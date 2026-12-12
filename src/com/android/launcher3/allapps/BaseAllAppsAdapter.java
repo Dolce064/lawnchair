@@ -160,7 +160,8 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
          * as well. Returning true will prevent redrawing of thee item.
          */
         public boolean isContentSame(AdapterItem other) {
-            return itemInfo == null && other.itemInfo == null;
+            // Drawer folders can move and change their contents; rebind their icon and label.
+            return viewType != VIEW_TYPE_FOLDER && itemInfo == null && other.itemInfo == null;
         }
 
         @Nullable
