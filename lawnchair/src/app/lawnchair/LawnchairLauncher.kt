@@ -22,16 +22,20 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Bundle
 import android.util.Pair
 import android.view.Display
 import android.view.View
 import android.view.ViewTreeObserver
 import android.window.SplashScreen
+import android.widget.Toast
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import app.lawnchair.LawnchairApp.Companion.showQuickstepWarningIfNecessary
+import app.lawnchair.allapps.DrawerReorderController
+import app.lawnchair.allapps.LawnchairAlphabeticalAppsList
 import app.lawnchair.compat.LawnchairQuickstepCompat
 import app.lawnchair.data.AppDatabase
 import app.lawnchair.data.wallpaper.service.WallpaperService
@@ -74,6 +78,7 @@ import com.android.launcher3.uioverrides.states.AllAppsState
 import com.android.launcher3.uioverrides.states.BackgroundAppState
 import com.android.launcher3.uioverrides.states.OverviewState
 import com.android.launcher3.util.ActivityOptionsWrapper
+import com.android.launcher3.util.BackPressHandler
 import com.android.launcher3.util.Executors
 import com.android.launcher3.util.RunnableList
 import com.android.launcher3.util.SystemUiController.UI_STATE_BASE_WINDOW
@@ -154,6 +159,13 @@ class LawnchairLauncher : QuickstepLauncher() {
 
     private lateinit var colorScheme: ColorScheme
     private var hasBackGesture = false
+    private var drawerReorder: DrawerReorderController? = null
+    private val drawerReorderStateListener = object : StateManager.StateListener<LauncherState> {
+        override fun onStateTransitionStart(toState: LauncherState) {
+            if (toState != LauncherState.ALL_APPS) stopDrawerReorder()
+        }
+        override fun onStateTransitionComplete(finalState: LauncherState) = Unit
+    }
 
     val gestureController by unsafeLazy { GestureController(this) }
 
@@ -167,6 +179,13 @@ class LawnchairLauncher : QuickstepLauncher() {
             defaultOverlay.setEnableFeed(enable)
         }.launchIn(scope = lifecycleScope)
         launcher.stateManager.addStateListener(clearSearchStateListener)
+        launcher.stateManager.addStateListener(drawerReorderStateListener)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            addBackAnimationCallback(object : BackPressHandler {
+                override fun canHandleBack(): Boolean = isEditingDrawerOrder()
+                override fun onBackInvoked() = finishDrawerReorder()
+            })
+        }
 
         if (prefs.autoLaunchRoot.get()) {
             lifecycleScope.launch {
@@ -271,8 +290,54 @@ class LawnchairLauncher : QuickstepLauncher() {
         out.add(SearchBarStateHandler(this))
     }
 
+    fun canEditDrawerOrder(view: View): Boolean {
+        if (!isInState(LauncherState.ALL_APPS) || mAppsView?.isSearching != false) return false
+        val recycler = mAppsView?.activeRecyclerView ?: return false
+        val apps = recycler.apps as? LawnchairAlphabeticalAppsList<*> ?: return false
+        if (apps !== mAppsView.personalAppList) return false
+        val holder = recycler.findContainingViewHolder(view) ?: return false
+        return apps.canMovePosition(holder.bindingAdapterPosition)
+    }
+
+    fun startDrawerReorder() {
+        if (!isInState(LauncherState.ALL_APPS) || mAppsView?.isSearching != false) return
+        val recycler = mAppsView?.activeRecyclerView ?: return
+        val apps = recycler.apps as? LawnchairAlphabeticalAppsList<*> ?: return
+        if (apps !== mAppsView.personalAppList || !apps.isManualOrderEnabled()) return
+        stopDrawerReorder()
+        drawerReorder = DrawerReorderController(recycler, apps)
+        Toast.makeText(this, R.string.drawer_edit_order_hint, Toast.LENGTH_LONG).show()
+    }
+
+    private fun isEditingDrawerOrder(): Boolean = drawerReorder?.let {
+        it.recycler === mAppsView?.activeRecyclerView && mAppsView?.isSearching == false
+    } == true
+
+    private fun finishDrawerReorder() {
+        stopDrawerReorder()
+        Toast.makeText(this, R.string.drawer_edit_order_done, Toast.LENGTH_SHORT).show()
+    }
+
+    fun stopDrawerReorder() {
+        val controller = drawerReorder ?: return
+        drawerReorder = null
+        controller.stop()
+    }
+
+    override fun onPause() {
+        stopDrawerReorder()
+        super.onPause()
+    }
+
     override fun getAllAppsItemLongClickListener(): View.OnLongClickListener {
         return View.OnLongClickListener { view ->
+            drawerReorder?.let { controller ->
+                if (controller.recycler === mAppsView?.activeRecyclerView && canEditDrawerOrder(view)) {
+                    controller.startDrag(view)
+                    return@OnLongClickListener true
+                }
+                stopDrawerReorder()
+            }
             if (view is FolderIcon && view.mInfo.id != ItemInfo.NO_ID) {
                 LawnchairShortcut.showAppDrawerFolderPopup(this, view)
             } else {
@@ -285,7 +350,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         super.getSupportedShortcuts(container),
         Stream.concat(
             Stream.of(LawnchairShortcut.UNINSTALL, LawnchairShortcut.CUSTOMIZE, LawnchairShortcut.OPEN_IN_STORE),
-            Stream.of(LawnchairShortcut.PAUSE_APPS),
+            Stream.of(LawnchairShortcut.PAUSE_APPS, LawnchairShortcut.EDIT_DRAWER_ORDER),
         ),
     )
 
@@ -298,6 +363,11 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onStateBack() {
+        if (isEditingDrawerOrder()) {
+            finishDrawerReorder()
+            return
+        }
+        stopDrawerReorder()
         val searchInput = mAppsView?.searchUiManager?.editText
         val isSearching = mAppsView?.isSearching == true || searchInput?.hasFocus() == true
         if (isSearching) {
@@ -500,6 +570,8 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onDestroy() {
+        stopDrawerReorder()
+        launcher.stateManager.removeStateListener(drawerReorderStateListener)
         super.onDestroy()
         // Only actually closes if required, safe to call if not enabled
         SmartspacerClient.close()
