@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_manual_order">앱 수동 정렬</string>
+    <string name="drawer_manual_order_description">앱을 길게 눌러 앱 배치 편집을 선택한 후 아이콘을 이동하세요. 끄면 가나다/알파벳 순으로 돌아갑니다.</string>
+    <string name="drawer_edit_order">앱 배치 편집</string>
+    <string name="drawer_edit_order_hint">아이콘을 길게 눌러 이동하세요. 완료하려면 뒤로 가기를 누르세요.</string>
+    <string name="drawer_edit_order_done">앱 배치가 저장되었습니다</string>
+</resources>
