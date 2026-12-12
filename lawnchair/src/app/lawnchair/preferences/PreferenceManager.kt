@@ -191,6 +191,8 @@ class PreferenceManager @Inject constructor(
     val wallpaperBlurFactorThreshold = FloatPref("pref_wallpaperBlurFactor", 3.0F, recreate)
 
     val drawerList = BoolPref("pref_drawerList", true, recreate)
+    val drawerManualOrder = BoolPref("pref_drawerManualOrder", false, recreate)
+    val drawerManualOrderKeys = StringPref("pref_drawerManualOrderKeys", "[]")
     val folderApps = BoolPref("pref_hideFolderApps", true, reloadGrid)
     val hideSingleAppFolders = BoolPref("pref_hideSingleAppFolders", true, reloadGrid)
 
