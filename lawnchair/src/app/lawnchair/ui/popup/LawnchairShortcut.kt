@@ -82,31 +82,8 @@ class LawnchairShortcut {
                     true
                 },
             )
-            if (launcher.canEditDrawerOrder(folderIcon)) {
-                options.add(
-                    OptionsPopupView.OptionItem(
-                        launcher,
-                        R.string.drawer_edit_order,
-                        R.drawable.ic_edit,
-                        StatsLogManager.LauncherEvent.IGNORE,
-                    ) {
-                        AbstractFloatingView.closeAllOpenViews(launcher)
-                        launcher.appsView.post { launcher.startDrawerReorder() }
-                        true
-                    },
-                )
-            }
             return OptionsPopupView.show<LawnchairLauncher>(launcher, RectF(bounds), options, true) != null
         }
-
-        val EDIT_DRAWER_ORDER =
-            SystemShortcut.Factory { activity: LawnchairLauncher, itemInfo, originalView ->
-                if (itemInfo is ModelAppInfo && activity.canEditDrawerOrder(originalView)) {
-                    EditDrawerOrder(activity, itemInfo, originalView)
-                } else {
-                    null
-                }
-            }
 
         val CUSTOMIZE =
             SystemShortcut.Factory { activity: LawnchairLauncher, itemInfo, originalView ->
@@ -208,17 +185,6 @@ class LawnchairShortcut {
             }
 
             PauseApps(activity, itemInfo, originalView)
-        }
-    }
-
-    class EditDrawerOrder(
-        private val launcher: LawnchairLauncher,
-        itemInfo: ItemInfo,
-        originalView: View,
-    ) : SystemShortcut<LawnchairLauncher>(R.drawable.ic_edit, R.string.drawer_edit_order, launcher, itemInfo, originalView) {
-        override fun onClick(v: View) {
-            AbstractFloatingView.closeAllOpenViews(launcher)
-            launcher.appsView.post { launcher.startDrawerReorder() }
         }
     }
 
