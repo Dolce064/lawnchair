@@ -12,7 +12,7 @@ import java.util.WeakHashMap
 /** Sample the launcher's rendered icon rather than the app's unmodified package icon. */
 internal class DrawerIconPalette(private val context: Context) {
     private val cache = WeakHashMap<ItemInfoWithIcon, Cached>()
-    private data class Cached(val bitmapInfo: BitmapInfo, val flags: Int, val pixels: IntArray)
+    private data class Cached(val bitmapInfo: BitmapInfo, val flags: Int, val pixels: IntArray, val palette: DrawerColorLayout.Palette)
     private val size = 24
 
     private fun pixels(item: ItemInfoWithIcon, themed: Boolean, folder: Boolean): IntArray {
@@ -24,10 +24,14 @@ internal class DrawerIconPalette(private val context: Context) {
             // Match BubbleTextView's drawer and folder icon creation paths.
             val drawable = if (folder) item.newIcon(context, flags, themed) else item.newIcon(context, flags)
             drawable.setBounds(0, 0, size, size)
-            drawable.draw(Canvas(bitmap))
-            val result = IntArray(size * size)
-            bitmap.getPixels(result, 0, size, 0, 0, size, size)
-            cache[item] = Cached(item.bitmap, keyFlags, result)
+            val result = try {
+                drawable.draw(Canvas(bitmap))
+                IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
+            } catch (_: RuntimeException) {
+                // Some hardware-backed drawables cannot be drawn onto a software canvas.
+                intArrayOf(drawable.iconColor or 0xff000000.toInt())
+            }
+            cache[item] = Cached(item.bitmap, keyFlags, result, DrawerColorLayout.sample(result))
             result
         } catch (_: RuntimeException) {
             IntArray(0)
@@ -38,7 +42,11 @@ internal class DrawerIconPalette(private val context: Context) {
 
     fun palette(item: AdapterItem, themed: Boolean): DrawerColorLayout.Palette {
         val samples = when (item.viewType) {
-            BaseAllAppsAdapter.VIEW_TYPE_ICON -> item.itemInfo?.let { pixels(it, themed, false) } ?: IntArray(0)
+            BaseAllAppsAdapter.VIEW_TYPE_ICON -> {
+                val app = item.itemInfo ?: return DrawerColorLayout.sample(IntArray(0))
+                val sampled = pixels(app, themed, false)
+                return cache[app]?.palette ?: DrawerColorLayout.sample(sampled)
+            }
             BaseAllAppsAdapter.VIEW_TYPE_FOLDER -> item.folderInfo.contents.filterIsInstance<ItemInfoWithIcon>()
                 .take(4).flatMap { pixels(it, themed, true).asIterable() }.toIntArray()
             else -> IntArray(0)
