@@ -1280,6 +1280,17 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (mActivityContext instanceof LawnchairLauncher launcher) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                launcher.prepareDrawerReorder();
+            }
+            launcher.noteDrawerTouch(ev.getActionMasked());
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         // The AllAppsContainerView houses the QSB and is hence visible from the Workspace
         // Overview states. We shouldn't intercept for the scrubber in these cases.
