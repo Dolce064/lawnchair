@@ -78,7 +78,16 @@ fun AppDrawerPreferences(
         Column {
             DrawerLayoutPreference(drawerListAdapter)
             ExpandAndShrink(visible = drawerListAdapter.state.value) {
-                AppDrawerFolderPreferenceItem()
+                Column {
+                    AppDrawerFolderPreferenceItem()
+                    PreferenceGroup {
+                        SwitchPreference(
+                            adapter = prefs.drawerManualOrder.getAdapter(),
+                            label = stringResource(R.string.drawer_manual_order),
+                            description = stringResource(R.string.drawer_manual_order_description),
+                        )
+                    }
+                }
             }
         }
         val hiddenApps = prefs2.hiddenApps.getAdapter().state.value
