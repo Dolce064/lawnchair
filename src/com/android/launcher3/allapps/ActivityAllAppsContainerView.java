@@ -115,6 +115,7 @@ import java.util.stream.Stream;
 
 import app.lawnchair.preferences2.PreferenceCacheExtensionsKt;
 import static com.topjohnwu.superuser.internal.Utils.context;
+import app.lawnchair.LawnchairLauncher;
 import app.lawnchair.allapps.LawnchairAlphabeticalAppsList;
 import app.lawnchair.font.FontManager;
 import app.lawnchair.preferences.PreferenceManager;
@@ -302,11 +303,11 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
                 new LawnchairAlphabeticalAppsList<>(mActivityContext,
                         mAllAppsStore,
                         null,
-                        mPrivateProfileManager)));
+                        mPrivateProfileManager, true)));
         mAH.set(AdapterHolder.WORK, new AdapterHolder(AdapterHolder.WORK,
-                new LawnchairAlphabeticalAppsList<>(mActivityContext, mAllAppsStore, mWorkManager, null)));
+                new LawnchairAlphabeticalAppsList<>(mActivityContext, mAllAppsStore, mWorkManager, null, false)));
         mAH.set(SEARCH, new AdapterHolder(SEARCH,
-                new LawnchairAlphabeticalAppsList<>(mActivityContext, mAllAppsStore, null, null)));
+                new LawnchairAlphabeticalAppsList<>(mActivityContext, mAllAppsStore, null, null, false)));
 
         getLayoutInflater().inflate(R.layout.all_apps_content, this);
         mHeader = findViewById(R.id.all_apps_header);
@@ -482,6 +483,9 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mSearchExitInProgress = !goingToSearch;
         mFastScroller.setVisibility(goingToSearch ? INVISIBLE : VISIBLE);
         if (goingToSearch) {
+            if (mActivityContext instanceof LawnchairLauncher launcher) {
+                launcher.stopDrawerReorder();
+            }
             // Fade out the button to pause work apps.
             mWorkManager.onActivePageChanged(SEARCH);
         } else if (mAllAppsTransitionController != null) {
@@ -661,6 +665,9 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     }
 
     private void onActivePageChanged(int currentActivePage, boolean keepSearchFocus) {
+        if (currentActivePage != MAIN && mActivityContext instanceof LawnchairLauncher launcher) {
+            launcher.stopDrawerReorder();
+        }
         if (mSearchTransitionController.isRunning()) {
             // Will be called at the end of the animation.
             return;
@@ -700,6 +707,9 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         // replaceAppsRVcontainer() needs to use both mUsingTabs value to remove the old view AND
         // showTabs value to create new view. Hence the mUsingTabs new value assignment MUST happen
         // after this call.
+        if (mActivityContext instanceof LawnchairLauncher launcher) {
+            launcher.stopDrawerReorder();
+        }
         replaceAppsRVContainer(showTabs);
         mUsingTabs = showTabs;
 
