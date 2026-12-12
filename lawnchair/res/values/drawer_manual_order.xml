@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_manual_order">Manual app order</string>
+    <string name="drawer_manual_order_description">Long-press an app and choose Edit app layout, then drag icons. Turn off to return to alphabetical order.</string>
+    <string name="drawer_edit_order">Edit app layout</string>
+    <string name="drawer_edit_order_hint">Touch and hold an icon, then drag it. Press Back when finished.</string>
+    <string name="drawer_edit_order_done">App layout saved</string>
+</resources>
