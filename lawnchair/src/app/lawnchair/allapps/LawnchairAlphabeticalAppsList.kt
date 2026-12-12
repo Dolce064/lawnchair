@@ -53,6 +53,10 @@ class LawnchairAlphabeticalAppsList<T>(
     private var manualDragInProgress = false
     private var manualDragChanged = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val iconPalette by lazy { DrawerIconPalette(context) }
+    private var lastPaletteSignature: List<Pair<String?, DrawerColorLayout.Palette>>? = null
+    private var lastPaletteColumns = 0
+    private var lastColorKeys: List<String> = emptyList()
 
     fun isManualOrderEnabled() = personalDrawer && prefs.drawerList.get() && prefs.drawerManualOrder.get()
 
@@ -93,7 +97,10 @@ class LawnchairAlphabeticalAppsList<T>(
         if (!manualDragInProgress) return
         if (manualDragChanged) {
             val visible = mAdapterItems.mapNotNull(::entryKey).filter { it in manualKeys }
-            prefs.drawerManualOrderKeys.set(JSONArray(DrawerManualOrder.merge(readManualOrder(), visible)).toString())
+            prefs.batchEdit {
+                prefs.drawerManualOrderKeys.set(JSONArray(DrawerManualOrder.merge(readManualOrder(), visible)).toString())
+                prefs.drawerColorOrder.set(false)
+            }
         }
         manualDragInProgress = false
         manualDragChanged = false
@@ -108,7 +115,23 @@ class LawnchairAlphabeticalAppsList<T>(
     }
 
     private fun addManualEntries(items: List<AdapterItem>, startPosition: Int): Int {
-        val ordered = DrawerManualOrder.sort(items, readManualOrder(), ::entryKey)
+        val ordered = if (prefs.drawerColorOrder.get()) {
+            val columns = context.deviceProfile.numShownAllAppsColumns.coerceAtLeast(1)
+            val themed = prefs.drawerThemedIcons.get()
+            val palettes = items.associateWith { iconPalette.palette(it, themed) }
+            val signature = items.map { entryKey(it) to palettes.getValue(it) }
+            if (signature != lastPaletteSignature || columns != lastPaletteColumns) {
+                val arranged = DrawerColorLayout.arrange(items, columns) { palettes.getValue(it) }
+                lastColorKeys = arranged.mapNotNull(::entryKey)
+                lastPaletteSignature = signature
+                lastPaletteColumns = columns
+                arranged
+            } else {
+                DrawerManualOrder.sort(items, lastColorKeys, ::entryKey)
+            }
+        } else {
+            DrawerManualOrder.sort(items, readManualOrder(), ::entryKey)
+        }
         manualKeys.addAll(ordered.mapNotNull(::entryKey))
         mAdapterItems.addAll(ordered)
         // Alphabetical shortcuts would be misleading. Use at most ten position-based sections.
