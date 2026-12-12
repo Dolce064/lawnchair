@@ -29,7 +29,7 @@ internal class DrawerIconPalette(private val context: Context) {
                 IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
             } catch (_: RuntimeException) {
                 // Some hardware-backed drawables cannot be drawn onto a software canvas.
-                intArrayOf(drawable.iconColor or 0xff000000.toInt())
+                intArrayOf(item.bitmap.color or 0xff000000.toInt())
             }
             cache[item] = Cached(item.bitmap, keyFlags, result, DrawerColorLayout.sample(result))
             result
@@ -47,7 +47,7 @@ internal class DrawerIconPalette(private val context: Context) {
                 val sampled = pixels(app, themed, false)
                 return cache[app]?.palette ?: DrawerColorLayout.sample(sampled)
             }
-            BaseAllAppsAdapter.VIEW_TYPE_FOLDER -> item.folderInfo.contents.filterIsInstance<ItemInfoWithIcon>()
+            BaseAllAppsAdapter.VIEW_TYPE_FOLDER -> item.folderInfo.getContents().filterIsInstance<ItemInfoWithIcon>()
                 .take(4).flatMap { pixels(it, themed, true).asIterable() }.toIntArray()
             else -> IntArray(0)
         }
