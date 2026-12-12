@@ -193,6 +193,8 @@ class PreferenceManager @Inject constructor(
     val drawerList = BoolPref("pref_drawerList", true, recreate)
     val drawerManualOrder = BoolPref("pref_drawerManualOrder", false, recreate)
     val drawerManualOrderKeys = StringPref("pref_drawerManualOrderKeys", "[]")
+    // Color arrangement remains automatic until the first manual move.
+    val drawerColorOrder = BoolPref("pref_drawerColorOrder", false)
     val folderApps = BoolPref("pref_hideFolderApps", true, reloadGrid)
     val hideSingleAppFolders = BoolPref("pref_hideSingleAppFolders", true, reloadGrid)
 
