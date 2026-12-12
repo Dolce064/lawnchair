@@ -2,6 +2,8 @@ package app.lawnchair.allapps
 
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
@@ -15,6 +17,7 @@ import app.lawnchair.util.observeOnce
 import com.android.launcher3.InvariantDeviceProfile.OnIDPChangeListener
 import com.android.launcher3.allapps.AllAppsStore
 import com.android.launcher3.allapps.AlphabeticalAppsList
+import com.android.launcher3.allapps.BaseAllAppsAdapter
 import com.android.launcher3.allapps.BaseAllAppsAdapter.AdapterItem
 import com.android.launcher3.allapps.PrivateProfileManager
 import com.android.launcher3.allapps.WorkProfileManager
@@ -25,6 +28,7 @@ import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.views.ActivityContext
 import com.patrykmichalik.opto.core.onEach
 import java.util.function.Predicate
+import org.json.JSONArray
 
 @Suppress("SYNTHETIC_PROPERTY_WITHOUT_JAVA_ORIGIN")
 class LawnchairAlphabeticalAppsList<T>(
@@ -32,6 +36,7 @@ class LawnchairAlphabeticalAppsList<T>(
     private val appsStore: AllAppsStore<T>,
     workProfileManager: WorkProfileManager?,
     privateProfileManager: PrivateProfileManager?,
+    private val personalDrawer: Boolean,
 ) : AlphabeticalAppsList<T>(context, appsStore, workProfileManager, privateProfileManager),
     OnIDPChangeListener,
     DefaultLifecycleObserver
@@ -44,6 +49,75 @@ class LawnchairAlphabeticalAppsList<T>(
     private val viewModel = FolderViewModel(context.applicationContext as Application)
     private val folderList = mutableListOf<FolderEntry>()
     private val filteredList = mutableListOf<AppInfo>()
+    private val manualKeys = mutableSetOf<String>()
+    private var manualDragInProgress = false
+    private var manualDragChanged = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun isManualOrderEnabled() = personalDrawer && prefs.drawerList.get() && prefs.drawerManualOrder.get()
+
+    private fun entryKey(item: AdapterItem): String? = when (item.viewType) {
+        BaseAllAppsAdapter.VIEW_TYPE_ICON -> item.itemInfo?.toComponentKey()?.let { "app:$it" }
+        BaseAllAppsAdapter.VIEW_TYPE_FOLDER -> item.folderInfo.id.takeIf { it != ItemInfo.NO_ID }?.let { "folder:$it" }
+        else -> null
+    }
+
+    private fun readManualOrder(): List<String> = runCatching {
+        val array = JSONArray(prefs.drawerManualOrderKeys.get())
+        List(array.length()) { array.getString(it) }.distinct()
+    }.getOrDefault(emptyList())
+
+    fun canMovePosition(position: Int): Boolean = isManualOrderEnabled() && !hasSearchResults() &&
+        mAdapterItems.getOrNull(position)?.let(::entryKey)?.let { it in manualKeys } == true
+
+    fun beginManualDrag() {
+        manualDragInProgress = true
+        manualDragChanged = false
+    }
+
+    fun moveManualEntry(from: Int, to: Int): Boolean {
+        if (!manualDragInProgress || from == to || !canMovePosition(from) || !canMovePosition(to)) return false
+        val range = minOf(from, to)..maxOf(from, to)
+        if (range.any { !canMovePosition(it) }) return false
+        val rowPositions = range.map { mAdapterItems[it].rowIndex to mAdapterItems[it].rowAppIndex }
+        mAdapterItems.add(to, mAdapterItems.removeAt(from))
+        range.forEachIndexed { index, position ->
+            mAdapterItems[position].rowIndex = rowPositions[index].first
+            mAdapterItems[position].rowAppIndex = rowPositions[index].second
+        }
+        manualDragChanged = true
+        return true
+    }
+
+    fun finishManualDrag() {
+        if (!manualDragInProgress) return
+        if (manualDragChanged) {
+            val visible = mAdapterItems.mapNotNull(::entryKey).filter { it in manualKeys }
+            prefs.drawerManualOrderKeys.set(JSONArray(DrawerManualOrder.merge(readManualOrder(), visible)).toString())
+        }
+        manualDragInProgress = false
+        manualDragChanged = false
+        // Apply any app/folder updates deferred during the gesture after RecyclerView settles.
+        mainHandler.post { updateAdapterItems() }
+    }
+
+    override fun updateAdapterItems() {
+        if (manualDragInProgress) return
+        manualKeys.clear()
+        super.updateAdapterItems()
+    }
+
+    private fun addManualEntries(items: List<AdapterItem>, startPosition: Int): Int {
+        val ordered = DrawerManualOrder.sort(items, readManualOrder(), ::entryKey)
+        manualKeys.addAll(ordered.mapNotNull(::entryKey))
+        mAdapterItems.addAll(ordered)
+        // Alphabetical shortcuts would be misleading. Use at most ten position-based sections.
+        val sectionSize = maxOf(1, (ordered.size + 9) / 10)
+        ordered.indices.filter { it % sectionSize == 0 }.forEach { index ->
+            fastScrollerSections.add(AlphabeticalAppsList.FastScrollSectionInfo((index / sectionSize + 1).toString(), startPosition + index))
+        }
+        return startPosition + ordered.size
+    }
 
     init {
         context.deviceProfile.inv.addOnChangeListener(this)
@@ -61,6 +135,7 @@ class LawnchairAlphabeticalAppsList<T>(
 
     override fun onDestroy(owner: LifecycleOwner) {
         context.deviceProfile.inv.removeOnChangeListener(this)
+        mainHandler.removeCallbacksAndMessages(null)
     }
 
     private fun observeFolders() {
@@ -108,6 +183,7 @@ class LawnchairAlphabeticalAppsList<T>(
                 position++
             }
         } else {
+            val manualEntries = if (isManualOrderEnabled()) mutableListOf<AdapterItem>() else null
             folderList.forEach { folderEntry ->
                 val resolvedApps = folderEntry.itemComponentKeys.mapNotNull { keyString ->
                     val componentKey = ComponentKey.fromString(keyString) ?: return@mapNotNull null
@@ -121,8 +197,13 @@ class LawnchairAlphabeticalAppsList<T>(
                         title = folderEntry.title
                         resolvedApps.forEach { add(it) }
                     }
-                    mAdapterItems.add(AdapterItem.asFolder(folderInfo))
-                    position++
+                    val item = AdapterItem.asFolder(folderInfo)
+                    if (manualEntries != null) {
+                        manualEntries.add(item)
+                    } else {
+                        mAdapterItems.add(item)
+                        position++
+                    }
 
                     if (prefs.folderApps.get()) {
                         filteredList.addAll(resolvedApps)
@@ -130,7 +211,12 @@ class LawnchairAlphabeticalAppsList<T>(
                 }
             }
             val remainingApps = appList.filterNot { app -> filteredList.contains(app) && prefs.folderApps.get() }
-            position = super.addAppsWithSections(remainingApps, position)
+            position = if (manualEntries != null) {
+                remainingApps.filterNotNull().forEach { manualEntries.add(AdapterItem.asApp(it)) }
+                addManualEntries(manualEntries, position)
+            } else {
+                super.addAppsWithSections(remainingApps, position)
+            }
         }
 
         return position
