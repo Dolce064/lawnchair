@@ -22,14 +22,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.Bundle
 import android.util.Pair
 import android.view.Display
 import android.view.View
 import android.view.ViewTreeObserver
 import android.window.SplashScreen
-import android.widget.Toast
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
@@ -69,6 +67,7 @@ import com.android.launcher3.Utilities
 import com.android.launcher3.folder.FolderIcon
 import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.model.data.PredictedContainerInfo
+import com.android.launcher3.popup.PopupContainerWithArrow
 import com.android.launcher3.popup.SystemShortcut
 import com.android.launcher3.shortcuts.DeepShortcutView
 import com.android.launcher3.statemanager.StateManager
@@ -78,7 +77,6 @@ import com.android.launcher3.uioverrides.states.AllAppsState
 import com.android.launcher3.uioverrides.states.BackgroundAppState
 import com.android.launcher3.uioverrides.states.OverviewState
 import com.android.launcher3.util.ActivityOptionsWrapper
-import com.android.launcher3.util.BackPressHandler
 import com.android.launcher3.util.Executors
 import com.android.launcher3.util.RunnableList
 import com.android.launcher3.util.SystemUiController.UI_STATE_BASE_WINDOW
@@ -180,12 +178,6 @@ class LawnchairLauncher : QuickstepLauncher() {
         }.launchIn(scope = lifecycleScope)
         launcher.stateManager.addStateListener(clearSearchStateListener)
         launcher.stateManager.addStateListener(drawerReorderStateListener)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            addBackAnimationCallback(object : BackPressHandler {
-                override fun canHandleBack(): Boolean = isEditingDrawerOrder()
-                override fun onBackInvoked() = finishDrawerReorder()
-            })
-        }
 
         if (prefs.autoLaunchRoot.get()) {
             lifecycleScope.launch {
@@ -299,23 +291,31 @@ class LawnchairLauncher : QuickstepLauncher() {
         return apps.canMovePosition(holder.bindingAdapterPosition)
     }
 
-    fun startDrawerReorder() {
-        if (!isInState(LauncherState.ALL_APPS) || mAppsView?.isSearching != false) return
-        val recycler = mAppsView?.activeRecyclerView ?: return
-        val apps = recycler.apps as? LawnchairAlphabeticalAppsList<*> ?: return
-        if (apps !== mAppsView.personalAppList || !apps.isManualOrderEnabled()) return
+    // Called before the recycler receives DOWN, so ItemTouchHelper tracks the correct pointer.
+    fun prepareDrawerReorder() {
+        val recycler = mAppsView?.activeRecyclerView
+        val apps = recycler?.apps as? LawnchairAlphabeticalAppsList<*>
+        if (!isInState(LauncherState.ALL_APPS) || mAppsView?.isSearching != false ||
+            recycler == null || apps == null || apps !== mAppsView.personalAppList ||
+            !apps.isManualOrderEnabled()
+        ) {
+            stopDrawerReorder()
+            return
+        }
+        if (drawerReorder?.recycler === recycler) return
         stopDrawerReorder()
-        drawerReorder = DrawerReorderController(recycler, apps)
-        Toast.makeText(this, R.string.drawer_edit_order_hint, Toast.LENGTH_LONG).show()
+        drawerReorder = DrawerReorderController(recycler, apps) { view ->
+            if (canEditDrawerOrder(view)) {
+                when (view) {
+                    is FolderIcon -> LawnchairShortcut.showAppDrawerFolderPopup(this, view)
+                    is BubbleTextView -> PopupContainerWithArrow.showForIcon(view)
+                }
+            }
+        }
     }
 
-    private fun isEditingDrawerOrder(): Boolean = drawerReorder?.let {
-        it.recycler === mAppsView?.activeRecyclerView && mAppsView?.isSearching == false
-    } == true
-
-    private fun finishDrawerReorder() {
-        stopDrawerReorder()
-        Toast.makeText(this, R.string.drawer_edit_order_done, Toast.LENGTH_SHORT).show()
+    fun noteDrawerTouch(action: Int) {
+        drawerReorder?.noteTouch(action)
     }
 
     fun stopDrawerReorder() {
@@ -332,11 +332,10 @@ class LawnchairLauncher : QuickstepLauncher() {
     override fun getAllAppsItemLongClickListener(): View.OnLongClickListener {
         return View.OnLongClickListener { view ->
             drawerReorder?.let { controller ->
-                if (controller.recycler === mAppsView?.activeRecyclerView && canEditDrawerOrder(view)) {
-                    controller.startDrag(view)
+                if (controller.recycler === mAppsView?.activeRecyclerView && canEditDrawerOrder(view) &&
+                    controller.startDrag(view)) {
                     return@OnLongClickListener true
                 }
-                stopDrawerReorder()
             }
             if (view is FolderIcon && view.mInfo.id != ItemInfo.NO_ID) {
                 LawnchairShortcut.showAppDrawerFolderPopup(this, view)
@@ -350,7 +349,7 @@ class LawnchairLauncher : QuickstepLauncher() {
         super.getSupportedShortcuts(container),
         Stream.concat(
             Stream.of(LawnchairShortcut.UNINSTALL, LawnchairShortcut.CUSTOMIZE, LawnchairShortcut.OPEN_IN_STORE),
-            Stream.of(LawnchairShortcut.PAUSE_APPS, LawnchairShortcut.EDIT_DRAWER_ORDER),
+            Stream.of(LawnchairShortcut.PAUSE_APPS),
         ),
     )
 
@@ -363,10 +362,6 @@ class LawnchairLauncher : QuickstepLauncher() {
     }
 
     override fun onStateBack() {
-        if (isEditingDrawerOrder()) {
-            finishDrawerReorder()
-            return
-        }
         stopDrawerReorder()
         val searchInput = mAppsView?.searchUiManager?.editText
         val isSearching = mAppsView?.isSearching == true || searchInput?.hasFocus() == true
