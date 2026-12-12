@@ -1,0 +1,52 @@
+name: Build manual drawer APK
+
+on:
+  push:
+    branches: [manual-drawer]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install required SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v sdkmanager
+          sdkmanager --install 'platforms;android-37.2' 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew assembleLawnWithQuickstepGithubDebug --no-daemon --stacktrace 2>&1 | tee build-manual-drawer.log
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Lawnchair-ManualDrawer-debug
+          path: build/outputs/apk/**/*.apk
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: manual-drawer-build-log
+          path: build-manual-drawer.log
+          if-no-files-found: ignore
