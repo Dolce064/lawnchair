@@ -56,6 +56,7 @@ class LawnchairAlphabeticalAppsList<T>(
     private val iconPalette by lazy { DrawerIconPalette(context) }
     private var lastPaletteSignature: List<Pair<String?, DrawerColorLayout.Palette>>? = null
     private var lastPaletteColumns = 0
+    private var lastCategorySignature = ""
     private var lastColorKeys: List<String> = emptyList()
 
     fun isManualOrderEnabled() = personalDrawer && prefs.drawerList.get() && prefs.drawerManualOrder.get()
@@ -120,8 +121,22 @@ class LawnchairAlphabeticalAppsList<T>(
             val themed = prefs.drawerThemedIcons.get()
             val palettes = items.associateWith { iconPalette.palette(it, themed) }
             val signature = items.map { entryKey(it) to palettes.getValue(it) }
-            if (signature != lastPaletteSignature || columns != lastPaletteColumns) {
-                val arranged = DrawerColorLayout.arrange(items, columns) { palettes.getValue(it) }
+            val functional = prefs.drawerFunctionalOrder.get()
+            val categoryJson = if (functional) prefs.drawerCategories.get() else "[]"
+            val weight = if (functional) prefs.drawerCategoryWeight.get().coerceIn(0, 100) else 0
+            val categorySignature = "$functional:$weight:$categoryJson"
+            if (signature != lastPaletteSignature || columns != lastPaletteColumns || categorySignature != lastCategorySignature) {
+                val memberships = DrawerCategories.memberships(DrawerCategories.decode(categoryJson))
+                val currentEntries = items.mapNotNull { item -> entryKey(item)?.let { it to item } }.toMap()
+                val previous = lastColorKeys.mapNotNull(currentEntries::get)
+                val arranged = DrawerColorLayout.arrange(
+                    items,
+                    columns,
+                    categories = { memberships[entryKey(it)].orEmpty() },
+                    categoryWeight = weight / 100.0,
+                    previous = previous,
+                ) { palettes.getValue(it) }
+                lastCategorySignature = categorySignature
                 lastColorKeys = arranged.mapNotNull(::entryKey)
                 lastPaletteSignature = signature
                 lastPaletteColumns = columns

@@ -2,6 +2,25 @@
 <resources>
     <string name="drawer_manual_order">Manual app order</string>
     <string name="drawer_manual_order_description">Touch and hold an icon, then drag it to move it. Release without moving to open its usual menu. Turn off to return to alphabetical order.</string>
-    <string name="drawer_color_order">Arrange by color</string>
-    <string name="drawer_color_order_description">Automatically arrange the grid by icon color, brightness and harmony. Drag icons afterward to fine-tune the layout.</string>
+    <string name="drawer_color_order">Horizontal color layout</string>
+    <string name="drawer_color_order_description">Arrange icons in smooth horizontal color and brightness gradients. Drag an icon to fine-tune the result manually.</string>
+    <string name="drawer_functional_order">Functional harmony</string>
+    <string name="drawer_functional_order_description">Prioritize horizontal color harmony while keeping apps in your categories closer.</string>
+    <string name="drawer_category_manage">Manage app categories</string>
+    <string name="drawer_category_manage_description">Choose which apps belong together. Categories do not create folders.</string>
+    <string name="drawer_category_add">Add category</string>
+    <string name="drawer_category_edit">Edit category</string>
+    <string name="drawer_category_empty">No categories yet. Add one to bring related apps closer.</string>
+    <string name="drawer_category_name">Category name</string>
+    <string name="drawer_category_search">Search apps</string>
+    <string name="drawer_category_save">Save</string>
+    <string name="drawer_category_cancel">Cancel</string>
+    <string name="drawer_category_delete">Delete</string>
+    <string name="drawer_category_done">Done</string>
+    <string name="drawer_category_strength">Category preference</string>
+    <string name="drawer_category_strength_description">Higher values bring related apps closer, within the visual harmony limit.</string>
+    <string name="drawer_category_count">%1$d apps selected</string>
+    <string name="drawer_category_load_error">Unable to load apps.</string>
+    <string name="drawer_category_unavailable">Unavailable app</string>
+    <string name="drawer_category_active">Active automatic layout</string>
 </resources>

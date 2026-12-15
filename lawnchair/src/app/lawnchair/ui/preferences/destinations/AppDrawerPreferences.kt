@@ -83,6 +83,9 @@ fun AppDrawerPreferences(
                 Column {
                     AppDrawerFolderPreferenceItem()
                     PreferenceGroup {
+                        val colorActive = prefs.drawerColorOrder.getAdapter().state.value
+                        val functionalActive = prefs.drawerFunctionalOrder.getAdapter().state.value
+                        val manualActive = prefs.drawerManualOrder.getAdapter().state.value
                         SwitchPreference(
                             adapter = prefs.drawerManualOrder.getAdapter(),
                             label = stringResource(R.string.drawer_manual_order),
@@ -90,15 +93,17 @@ fun AppDrawerPreferences(
                         )
                         ClickablePreference(
                             label = stringResource(R.string.drawer_color_order),
-                            subtitle = stringResource(R.string.drawer_color_order_description),
+                            subtitle = stringResource(if (manualActive && colorActive && !functionalActive) R.string.drawer_category_active else R.string.drawer_color_order_description),
                             onClick = {
                                 prefs.batchEdit {
+                                    prefs.drawerFunctionalOrder.set(false)
                                     prefs.drawerColorOrder.set(true)
                                     prefs.drawerManualOrder.set(true)
                                 }
                                 LawnchairLauncher.instance?.recreateIfNotScheduled()
                             },
                         )
+                        DrawerFunctionalPreferences()
                     }
                 }
             }

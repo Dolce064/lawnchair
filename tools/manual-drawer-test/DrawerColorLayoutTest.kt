@@ -1,10 +1,15 @@
 package app.lawnchair.allapps
 
-import kotlin.math.sqrt
+import kotlin.math.abs
 import kotlin.random.Random
 
 fun main() {
-    fun swatch(rgb: Int) = DrawerColorLayout.sample(IntArray(576) { rgb or 0xff000000.toInt() })
+    fun swatch(rgb: Int) = DrawerColorLayout.sample(IntArray(1024) { rgb or 0xff000000.toInt() })
+    fun logo(background: Int, foreground: Int) = DrawerColorLayout.sample(IntArray(1024) { i ->
+        val x = i % 32
+        val y = i / 32
+        (if (x in 9..22 && y in 9..22) foreground else background) or 0xff000000.toInt()
+    })
     val red = swatch(0xff0000)
     val pink = swatch(0xff5577)
     val blue = swatch(0x0055ff)
@@ -12,28 +17,39 @@ fun main() {
     val white = swatch(0xffffff)
     check(red.chroma > 0.1 && blue.chroma > 0.1)
     check(gray.chroma < 0.001 && white.chroma < 0.001 && white.light > gray.light)
-    check(DrawerColorLayout.sample(IntArray(576)).chroma == 0.0)
-    val accent = DrawerColorLayout.sample(IntArray(576) { if (it < 144) 0xff0000 or 0xff000000.toInt() else -1 })
-    check(accent.chroma > 0.05)
-    val data = List(80) { it to listOf(red, pink, blue, gray, white, swatch(0x00aa44), swatch(0xffbb00), swatch(0x000000))[it % 8] }
-        .shuffled(Random(5))
+    check(DrawerColorLayout.sample(IntArray(1024)).opacity == 0.0)
+    val whiteBlue = logo(0xffffff, 0x0055ff)
+    val grayBlue = logo(0xcccccc, 0x0055ff)
+    val blackBlue = logo(0x101010, 0x0055ff)
+    check(whiteBlue.backgroundShare > 0.70)
+    check(whiteBlue.background.l > grayBlue.background.l && grayBlue.background.l > blackBlue.background.l)
+    check(whiteBlue.foreground.chroma > 0.1)
+    check(DrawerColorLayout.visualDistance(whiteBlue, grayBlue) < DrawerColorLayout.visualDistance(whiteBlue, blackBlue))
+    val palette = listOf(red, pink, blue, gray, white, swatch(0x00aa44), swatch(0xffbb00), swatch(0x000000), whiteBlue, grayBlue, blackBlue)
+    val data = List(88) { it to palette[it % palette.size] }.shuffled(Random(5))
     val identical = List(8) { it }
     check(DrawerColorLayout.arrange(identical, 4) { gray } == identical)
+    fun horizontal(items: List<Pair<Int, DrawerColorLayout.Palette>>, cols: Int) = items.indices.sumOf { i ->
+        if (i % cols < cols - 1 && i + 1 < items.size) DrawerColorLayout.visualDistance(items[i].second, items[i + 1].second) else 0.0
+    }
     for (cols in listOf(1, 3, 4, 5, 10, 100)) {
         val sorted = DrawerColorLayout.arrange(data, cols) { it.second }
         check(sorted.size == data.size && sorted.toSet() == data.toSet())
         check(sorted == DrawerColorLayout.arrange(data, cols) { it.second })
-        fun distance(a: DrawerColorLayout.Palette, b: DrawerColorLayout.Palette): Double =
-            sqrt(0.45 * (a.light-b.light)*(a.light-b.light) +
-                2.4 * ((a.a-b.a)*(a.a-b.a)+(a.b-b.b)*(a.b-b.b)) +
-                0.35 * (a.tone-b.tone)*(a.tone-b.tone))
-        fun energy(items: List<Pair<Int, DrawerColorLayout.Palette>>): Double =
-            items.indices.sumOf { i ->
-                (if (i % cols < cols - 1 && i + 1 < items.size) distance(items[i].second, items[i+1].second) else 0.0) +
-                (if (i + cols < items.size) distance(items[i].second, items[i+cols].second) else 0.0)
-            }
-        check(energy(sorted) <= energy(data)) { "Grid harmony did not improve for width $cols" }
+        check(horizontal(sorted, cols) <= horizontal(data, cols) + 1e-6)
+        val functional = DrawerColorLayout.arrange(data, cols, categories = { setOf((it.first % 7).toString()) }, categoryWeight = 0.2) { it.second }
+        check(functional.size == data.size && functional.toSet() == data.toSet())
+        check(horizontal(functional, cols) <= horizontal(data, cols) + 1e-6)
     }
+    val solid = listOf(red, blue, gray, white, pink)
+    val stripeInput = List(25) { it to solid[it % 5] }
+    val stripeResult = DrawerColorLayout.arrange(stripeInput, 5) { it.second }
+    check(horizontal(stripeResult, 5) < 0.01) { "Similar colors should form horizontal rows, not vertical stripes" }
+    val related = setOf(0, 4)
+    val functional = DrawerColorLayout.arrange(identical, 4, categories = { if (it in related) setOf("pair") else emptySet() }, categoryWeight = 1.0) { gray }
+    val a = functional.indexOf(0)
+    val b = functional.indexOf(4)
+    check(a / 4 == b / 4 && abs(a % 4 - b % 4) == 1) { "Equal-color category members should become horizontal neighbors" }
     check(DrawerColorLayout.arrange(emptyList<Int>(), 4) { gray }.isEmpty())
-    println("Color extraction, neutral handling, deterministic order, no lost entries, and grid harmony checks passed.")
+    println("Horizontal layout, background/foreground, deterministic permutation, and functional category checks passed.")
 }

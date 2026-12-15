@@ -2,7 +2,7 @@ name: Build manual drawer APK
 
 on:
   push:
-    branches: [manual-drawer]
+    branches: [manual-drawer, drawer-color-layout]
   workflow_dispatch:
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v7
         with:
-          name: Lawnchair-ManualDrawer-debug
+          name: Lawnchair-DrawerLayout-debug
           path: build/outputs/apk/**/*.apk
           if-no-files-found: error
       - name: Upload build log
