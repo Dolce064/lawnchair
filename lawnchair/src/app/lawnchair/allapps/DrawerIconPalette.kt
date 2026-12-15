@@ -33,7 +33,7 @@ internal class DrawerIconPalette(private val context: Context) {
                 IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
             } catch (_: RuntimeException) {
                 // Some hardware-backed drawables cannot be drawn onto a software canvas.
-                intArrayOf(drawable.iconColor or 0xff000000.toInt())
+                intArrayOf(drawable.getIconColor() or 0xff000000.toInt())
             }
             cache[item] = Cached(item.bitmap, keyFlags, configuration, result, DrawerColorLayout.sample(result))
             result
@@ -52,7 +52,7 @@ internal class DrawerIconPalette(private val context: Context) {
                 return cache[app]?.palette ?: DrawerColorLayout.sample(sampled)
             }
             BaseAllAppsAdapter.VIEW_TYPE_FOLDER -> {
-                val children = item.folderInfo.contents.filterIsInstance<ItemInfoWithIcon>().take(4)
+                val children = item.folderInfo.getContents().filterIsInstance<ItemInfoWithIcon>().take(4)
                 // Preserve spatial information: model the visible folder as a 2 by 2 preview.
                 val side = size * 2
                 IntArray(side * side).also { preview ->
