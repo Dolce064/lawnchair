@@ -88,16 +88,18 @@ internal object DrawerColorLayout {
     fun sample(pixels: IntArray): Palette {
         val side = sqrt(pixels.size.toDouble()).toInt()
         val square = side > 1 && side * side == pixels.size
-        val samples = pixels.mapIndexedNotNull { index, p ->
-            val alpha = (p ushr 24) / 255.0
-            if (alpha < 0.35) null else {
+        val samples = buildList<Pixel> {
+            for (index in pixels.indices) {
+                val p = pixels[index]
+                val alpha = (p ushr 24) / 255.0
+                if (alpha < 0.35) continue
                 val edge = if (square) {
                     val x = (index % side + 0.5) / side - 0.5
                     val y = (index / side + 0.5) / side - 0.5
                     // A radial band avoids treating transparent rounded corners as a background.
                     hypot(x, y) >= 0.32
                 } else true
-                Pixel(lab(p), alpha, edge)
+                add(Pixel(lab(p), alpha, edge))
             }
         }
         val total = samples.sumOf { it.weight }
