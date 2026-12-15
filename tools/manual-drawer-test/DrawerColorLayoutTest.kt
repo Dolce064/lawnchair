@@ -50,6 +50,26 @@ fun main() {
     val a = functional.indexOf(0)
     val b = functional.indexOf(4)
     check(a / 4 == b / 4 && abs(a % 4 - b % 4) == 1) { "Equal-color category members should become horizontal neighbors" }
+    // Different brand hues should not break up coherent white and dark icon rows.
+    val backgrounds = listOf(0xffffff, 0x101010)
+    val foregrounds = listOf(0xff0000, 0x0055ff, 0x00aa44, 0xffbb00)
+    val mixed = backgrounds.flatMap { bg -> foregrounds.map { fg -> logo(bg, fg) } }
+        .withIndex().map { it.index to it.value }.shuffled(Random(9))
+    val coherent = DrawerColorLayout.arrange(mixed, 4) { it.second }
+    check(coherent.chunked(4).all { row ->
+        row.all { it.second.background.l > 0.75 } || row.all { it.second.background.l < 0.40 }
+    }) { "White and dark backgrounds should occupy separate coherent rows" }
+    val plain = logo(0xffffff, 0x0055ff)
+    val detailed = DrawerColorLayout.sample(IntArray(1024) { i ->
+        (if ((i + i / 32) % 2 == 0) 0xffffff else 0x0055ff) or 0xff000000.toInt()
+    })
+    check(detailed.complexity > plain.complexity) { "Fine detail must be distinguished from a simple logo" }
+    val circle = DrawerColorLayout.sample(IntArray(1024) { i ->
+        val x = i % 32 - 15.5
+        val y = i / 32 - 15.5
+        if (x * x + y * y <= 15.5 * 15.5) 0xff0055ff.toInt() else 0
+    })
+    check(circle.cornerFill < blue.cornerFill && circle.mass < blue.mass)
     check(DrawerColorLayout.arrange(emptyList<Int>(), 4) { gray }.isEmpty())
-    println("Horizontal layout, background/foreground, deterministic permutation, and functional category checks passed.")
+    println("V2 horizontal rows, background consistency, detail/shape, deterministic permutation, and functional category checks passed.")
 }

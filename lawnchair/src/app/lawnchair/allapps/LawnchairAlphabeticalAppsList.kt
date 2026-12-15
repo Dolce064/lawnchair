@@ -28,6 +28,11 @@ import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.views.ActivityContext
 import com.patrykmichalik.opto.core.onEach
 import java.util.function.Predicate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 @Suppress("SYNTHETIC_PROPERTY_WITHOUT_JAVA_ORIGIN")
@@ -58,6 +63,19 @@ class LawnchairAlphabeticalAppsList<T>(
     private var lastPaletteColumns = 0
     private var lastCategorySignature = ""
     private var lastColorKeys: List<String> = emptyList()
+    private data class LayoutRequest(
+        val signature: List<Pair<String?, DrawerColorLayout.Palette>>,
+        val columns: Int,
+        val categorySignature: String,
+    )
+    private var pendingColorRequest: LayoutRequest? = null
+    private var colorJob: Job? = null
+
+    private fun cancelColorWork() {
+        pendingColorRequest = null
+        colorJob?.cancel()
+        colorJob = null
+    }
 
     fun isManualOrderEnabled() = personalDrawer && prefs.drawerList.get() && prefs.drawerManualOrder.get()
 
@@ -111,6 +129,7 @@ class LawnchairAlphabeticalAppsList<T>(
 
     override fun updateAdapterItems() {
         if (manualDragInProgress) return
+        if (!isManualOrderEnabled() || !prefs.drawerColorOrder.get()) cancelColorWork()
         manualKeys.clear()
         super.updateAdapterItems()
     }
@@ -125,7 +144,15 @@ class LawnchairAlphabeticalAppsList<T>(
             val categoryJson = if (functional) prefs.drawerCategories.get() else "[]"
             val weight = if (functional) prefs.drawerCategoryWeight.get().coerceIn(0, 100) else 0
             val categorySignature = "$functional:$weight:$categoryJson"
-            if (signature != lastPaletteSignature || columns != lastPaletteColumns || categorySignature != lastCategorySignature) {
+            val request = LayoutRequest(signature, columns, categorySignature)
+            val cached = signature == lastPaletteSignature && columns == lastPaletteColumns &&
+                categorySignature == lastCategorySignature
+            if (cached) {
+                cancelColorWork()
+                DrawerManualOrder.sort(items, lastColorKeys, ::entryKey)
+            } else if (items.size <= 40 || signature.any { it.first == null }) {
+                // Small drawers are cheap and can render correctly on the first frame.
+                cancelColorWork()
                 val memberships = DrawerCategories.memberships(DrawerCategories.decode(categoryJson))
                 val currentEntries = items.mapNotNull { item -> entryKey(item)?.let { it to item } }.toMap()
                 val previous = lastColorKeys.mapNotNull(currentEntries::get)
@@ -142,6 +169,47 @@ class LawnchairAlphabeticalAppsList<T>(
                 lastPaletteColumns = columns
                 arranged
             } else {
+                // Only immutable palette/key snapshots cross threads, never Android drawables or
+                // adapter entries. Until the result is ready, preserve the previous visible order.
+                if (pendingColorRequest != request) {
+                    cancelColorWork()
+                    pendingColorRequest = request
+                    val keys = signature.map { requireNotNull(it.first) }
+                    val snapshots = signature.map { it.second }
+                    val memberships = DrawerCategories.memberships(DrawerCategories.decode(categoryJson))
+                    val indices = keys.withIndex().associate { it.value to it.index }
+                    val previous = lastColorKeys.mapNotNull(indices::get)
+                    colorJob = context.lifecycleScope.launch {
+                        try {
+                            val arranged = withContext(Dispatchers.Default) {
+                                DrawerColorLayout.arrange(
+                                    snapshots.indices.toList(),
+                                    columns,
+                                    categories = { memberships[keys[it]].orEmpty() },
+                                    categoryWeight = weight / 100.0,
+                                    previous = previous,
+                                ) { snapshots[it] }.map { keys[it] }
+                            }
+                            if (pendingColorRequest == request) {
+                                pendingColorRequest = null
+                                colorJob = null
+                                lastColorKeys = arranged
+                                lastCategorySignature = categorySignature
+                                lastPaletteSignature = signature
+                                lastPaletteColumns = columns
+                                if (isManualOrderEnabled() && prefs.drawerColorOrder.get()) updateAdapterItems()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            if (pendingColorRequest == request) {
+                                pendingColorRequest = null
+                                colorJob = null
+                            }
+                            Log.w(TAG, "Unable to optimize drawer color layout", error)
+                        }
+                    }
+                }
                 DrawerManualOrder.sort(items, lastColorKeys, ::entryKey)
             }
         } else {
@@ -173,6 +241,7 @@ class LawnchairAlphabeticalAppsList<T>(
 
     override fun onDestroy(owner: LifecycleOwner) {
         context.deviceProfile.inv.removeOnChangeListener(this)
+        cancelColorWork()
         mainHandler.removeCallbacksAndMessages(null)
     }
 

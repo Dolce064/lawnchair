@@ -2,6 +2,7 @@ package app.lawnchair.allapps
 
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.PI
 import kotlin.math.pow
@@ -28,6 +29,10 @@ internal object DrawerColorLayout {
         val swatches: List<Swatch> = emptyList(),
         val contrast: Double = 0.0,
         val opacity: Double = 1.0,
+        val complexity: Double = 0.0,
+        val cornerFill: Double = 0.0,
+        val mass: Double = 1.0,
+        val colorEntropy: Double = 0.0,
     ) {
         val chroma get() = hypot(a, b)
         val hue get() = (atan2(b, a) * 180 / PI + 360) % 360
@@ -88,6 +93,7 @@ internal object DrawerColorLayout {
     fun sample(pixels: IntArray): Palette {
         val side = sqrt(pixels.size.toDouble()).toInt()
         val square = side > 1 && side * side == pixels.size
+        val raster = arrayOfNulls<Color>(pixels.size)
         val samples = buildList<Pixel> {
             for (index in pixels.indices) {
                 val p = pixels[index]
@@ -99,7 +105,9 @@ internal object DrawerColorLayout {
                     // A radial band avoids treating transparent rounded corners as a background.
                     hypot(x, y) >= 0.32
                 } else true
-                add(Pixel(lab(p), alpha, edge))
+                val color = lab(p)
+                raster[index] = color
+                add(Pixel(color, alpha, edge))
             }
         }
         val total = samples.sumOf { it.weight }
@@ -133,30 +141,94 @@ internal object DrawerColorLayout {
         val accent = if (coverage < 0.045) Color(tone, 0.0, 0.0) else
             bins(chromatic).maxByOrNull { it.w * it.color().chroma }?.color() ?: fg
         val confidence = (coverage / 0.32).coerceIn(0.55, 1.0)
-        val histogram = bins(samples).take(6).map { Swatch(it.color(), it.w / total) }
+        val allBins = bins(samples)
+        val histogram = allBins.take(8).map { Swatch(it.color(), it.w / total) }
+        // Color entropy plus local gradients distinguishes illustrated/photo icons from logos.
+        val entropy = allBins.sumOf {
+            val p = it.w / total
+            -p * kotlin.math.ln(p)
+        }.div(kotlin.math.ln(32.0)).coerceIn(0.0, 1.0)
+        var edgeSum = 0.0
+        var edgeCount = 0
+        var cornerCount = 0
+        var cornersFilled = 0
+        var radialMass = 0.0
+        if (square) {
+            for (i in raster.indices) {
+                val x = (i % side + 0.5) / side - 0.5
+                val y = (i / side + 0.5) / side - 0.5
+                val corner = abs(x) >= 0.30 && abs(y) >= 0.30
+                if (corner) cornerCount++
+                val current = raster[i] ?: continue
+                if (corner) cornersFilled++
+                radialMass += 1.0 - hypot(x, y).coerceAtMost(1.0) * 0.35
+                // Do not count the outer transparent silhouette as internal detail.
+                if (i % side + 1 < side) raster[i + 1]?.let {
+                    edgeSum += delta(current, it).coerceAtMost(0.5)
+                    edgeCount++
+                }
+                if (i + side < raster.size) raster[i + side]?.let {
+                    edgeSum += delta(current, it).coerceAtMost(0.5)
+                    edgeCount++
+                }
+            }
+        }
+        val texture = if (edgeCount == 0) 0.0 else (edgeSum / edgeCount * 5).coerceIn(0.0, 1.0)
+        val opacity = total / pixels.size
+        val complexity = 0.65 * texture + 0.35 * entropy
+        val cornerFill = if (cornerCount == 0) opacity else cornersFilled.toDouble() / cornerCount
+        val mass = if (square) radialMass / pixels.size else opacity
         return Palette(
             accent.l, accent.a * confidence, accent.b * confidence, tone,
-            bg, share, fg, histogram, contrast, total / pixels.size,
+            bg, share, fg, histogram, contrast, opacity, complexity, cornerFill, mass, entropy,
+        )
+    }
+
+    private fun surface(p: Palette): Color {
+        // Large coherent backgrounds define the visual surface, not a small saturated logo.
+        val w = p.backgroundShare.coerceIn(0.0, 1.0)
+        return Color(
+            p.background.l * w + p.tone * (1 - w),
+            p.background.a * w + p.a * (1 - w),
+            p.background.b * w + p.b * (1 - w),
         )
     }
 
     private fun paletteDistance(x: Palette, y: Palette): Double {
+        val surface = delta(surface(x), surface(y))
         val accent = delta(Color(x.light, x.a, x.b), Color(y.light, y.a, y.b))
         val commonBg = minOf(x.backgroundShare, y.backgroundShare)
         val bg = commonBg * delta(x.background, y.background)
-        // Compare both directions so a multicolor icon can bridge nearby palettes without
-        // treating tiny accent pixels as the entire icon.
         fun histogram(a: List<Swatch>, b: List<Swatch>): Double =
             if (a.isEmpty() || b.isEmpty()) 0.0 else
                 a.sumOf { s -> s.share * b.minOf { delta(s.color, it.color) } }
         val distribution = (histogram(x.swatches, y.swatches) + histogram(y.swatches, x.swatches)) / 2
-        return 0.18 * accent + 0.32 * bg + 0.20 * distribution + 0.10 * delta(x.foreground, y.foreground) +
-            0.12 * abs(x.tone - y.tone) + 0.05 * abs(x.contrast - y.contrast) +
-            0.05 * abs(x.backgroundShare - y.backgroundShare) + 0.04 * abs(x.opacity - y.opacity)
+        return 0.32 * surface + 0.21 * bg + 0.14 * distribution +
+            0.12 * accent + 0.07 * delta(x.foreground, y.foreground) +
+            0.08 * abs(x.tone - y.tone) + 0.04 * abs(x.contrast - y.contrast) +
+            0.06 * abs(x.complexity - y.complexity) + 0.025 * abs(x.colorEntropy - y.colorEntropy) +
+            0.09 * abs(x.opacity - y.opacity) + 0.05 * abs(x.cornerFill - y.cornerFill) +
+            0.05 * abs(x.mass - y.mass) + 0.05 * abs(x.backgroundShare - y.backgroundShare)
     }
 
-    /** Exposed for regression tests; lower is more visually coherent. */
     fun visualDistance(x: Palette, y: Palette) = paletteDistance(x, y)
+
+    /** A visual region is inferred from the visible surface, not the app name or category. */
+    private fun region(p: Palette): Int {
+        val s = surface(p)
+        if (p.opacity < 0.38) return 1
+        if (p.backgroundShare >= 0.44 && p.background.chroma < 0.075) {
+            if (p.background.l >= 0.79) return 2
+            if (p.background.l <= 0.40) return 4
+        }
+        if (s.l <= 0.30) return 4
+        if (s.chroma < 0.035 && p.chroma < 0.06) return if (s.l >= 0.79) 2 else 3
+        return 0
+    }
+
+    private fun hueRank(c: Color): Double = (c.hue - 20 + 360) % 360
+
+    private data class RowProfile(val color: Color, val tone: Double, val region: Double, val complexity: Double)
 
     fun <T> arrange(
         items: List<T>,
@@ -169,32 +241,15 @@ internal object DrawerColorLayout {
         val n = items.size
         if (n < 2) return items
         val width = columns.coerceIn(1, n)
+        val rows = (n + width - 1) / width
         val colors = items.map(palette)
-        val groups = items.map(categories)
+        val surfaces = colors.map(::surface)
+        val regions = colors.map(::region)
         val strength = categoryWeight.coerceIn(0.0, 1.0)
-        val indistinguishable = colors.all { paletteDistance(colors.first(), it) < 0.008 }
-        if (strength == 0.0 && indistinguishable) return items
-
-        // Stable, left-to-right hue sweep. Within hue bands, respect the background and tone.
-        fun rankColor(p: Palette): Double {
-            val base = if (p.backgroundShare >= 0.48 && p.background.chroma >= 0.055) {
-                p.background
-            } else Color(p.light, p.a, p.b)
-            if (base.chroma < 0.035) return 360 + (1 - p.tone) * 90
-            return (base.hue - 20 + 360) % 360
-        }
-        val ranked = items.indices.sortedWith(
-            compareBy<Int> { (rankColor(colors[it]) / 24).toInt() }
-                .thenByDescending { colors[it].backgroundShare * colors[it].background.l + (1 - colors[it].backgroundShare) * colors[it].tone }
-                .thenBy { rankColor(colors[it]) }
-                .thenBy { it },
-        )
-        val anchor = IntArray(n)
-        ranked.forEachIndexed { pos, id -> anchor[id] = pos }
-        val previousRanks = previous.withIndex().associate { it.value to it.index }
-        val prior = IntArray(n) { previousRanks[items[it]] ?: -1 }
-
-        // Bound memory on unusually large drawers; typical drawers use precomputed distances.
+        val identical = colors.all { paletteDistance(colors.first(), it) < 0.008 }
+        if (strength == 0.0 && identical) return items
+        val oldRanks = previous.withIndex().associate { it.value to it.index }
+        val prior = IntArray(n) { oldRanks[items[it]] ?: -1 }
         val distances = if (n <= 1200) Array(n) { FloatArray(n) { -1f } } else null
         fun distance(a: Int, b: Int): Double {
             if (a == b) return 0.0
@@ -208,65 +263,20 @@ internal object DrawerColorLayout {
             return value.toDouble()
         }
 
-        val neighbors = Array(n) { p ->
-            buildList<Pair<Int, Double>> {
-                if (p % width > 0) add(p - 1 to 4.0)
-                if (p % width < width - 1 && p + 1 < n) add(p + 1 to 4.0)
-                if (p >= width) add(p - width to 0.35)
-                if (p + width < n) add(p + width to 0.35)
-                // Preserve the color flow at the wrap between rows, not a vertical stripe.
-                if (p % width == 0 && p > 0) add(p - 1 to 1.4)
-                if (p % width == width - 1 && p + 1 < n) add(p + 1 to 1.4)
-            }
-        }
-        val related = Array(n) { i ->
-            if (strength == 0.0 || groups[i].isEmpty()) intArrayOf() else
-                items.indices.filter { j -> i != j && groups[j].any { it in groups[i] } }.toIntArray()
-        }
-        val order = ranked.toIntArray()
-        val positions = anchor.copyOf()
-        fun positionCost(pos: Int): Double {
-            val id = order[pos]
-            val displacement = abs(anchor[id] - pos).toDouble() / width
-            val stability = if (prior[id] < 0) 0.0 else {
-                val scaled = prior[id] * (n - 1.0) / (previous.size - 1).coerceAtLeast(1)
-                0.025 * abs(scaled - pos) / width
-            }
-            return (if (indistinguishable) 0.002 else 0.055) * displacement + stability
-        }
-        fun rhythm(center: Int): Double {
-            if (center <= 0 || center >= n - 1 || center % width == 0 || center % width == width - 1) return 0.0
-            val a = colors[order[center - 1]].tone
-            val b = colors[order[center]].tone
-            val c = colors[order[center + 1]].tone
-            return 0.55 * (abs(a - b) + abs(b - c) - abs(a - c))
-        }
-        fun localVisual(i: Int, j: Int): Double {
-            var score = positionCost(i) + positionCost(j)
-            for ((p, w) in neighbors[i]) score += w * distance(order[i], order[p])
-            for ((p, w) in neighbors[j]) if (p != i) score += w * distance(order[j], order[p])
-            for (p in (listOf(i - 1, i, i + 1, j - 1, j, j + 1)).distinct()) score += rhythm(p)
-            return score
-        }
-        fun groupDistance(p: Int, q: Int): Double {
-            val row = abs(p / width - q / width)
-            val col = abs(p % width - q % width)
-            return (row * 1.5 + col * 0.55).coerceAtMost(6.0) / 6
-        }
-        fun localCategory(i: Int, j: Int): Double {
-            val a = order[i]
-            val b = order[j]
-            fun cost(id: Int): Double {
-                val members = related[id]
-                if (members.isEmpty()) return 0.0
-                return members.sumOf { other ->
-                    if (id == b && other == a) 0.0 else
-                        groupDistance(positions[id], positions[other]) *
-                            (1.0 / members.size + 1.0 / related[other].size.coerceAtLeast(1))
-                }
-            }
-            // The shared a-b distance is invariant under their swap.
-            return cost(a) + cost(b)
+        val byRegion = items.indices.sortedWith(
+            compareBy<Int> { regions[it] }
+                .thenBy { if (regions[it] == 0 || regions[it] == 1) (hueRank(surfaces[it]) / 30).toInt() else 0 }
+                .thenByDescending { surfaces[it].l }
+                .thenBy { hueRank(colors[it].foreground) }
+                .thenBy { it },
+        )
+        val anchor = IntArray(n)
+        byRegion.forEachIndexed { pos, id -> anchor[id] = pos / width }
+        val order = IntArray(n) { it }
+        val positions = IntArray(n) { it }
+        fun load(seed: IntArray) {
+            seed.copyInto(order)
+            order.forEachIndexed { pos, id -> positions[id] = pos }
         }
         fun swap(i: Int, j: Int) {
             val a = order[i]
@@ -276,35 +286,233 @@ internal object DrawerColorLayout {
             positions[a] = j
             positions[b] = i
         }
-        fun optimize(category: Boolean, rounds: Int, budget: Double) {
-            val random = Random(if (category) 733 else 731)
-            var visualDrift = 0.0
+        fun bounds(row: Int): IntRange = row * width until minOf(n, (row + 1) * width)
+
+        fun profile(row: Int): RowProfile {
+            val cells = bounds(row)
+            val count = cells.count().toDouble()
+            var l = 0.0
+            var a = 0.0
+            var b = 0.0
+            var tone = 0.0
+            var region = 0.0
+            var complexity = 0.0
+            for (pos in cells) {
+                val id = order[pos]
+                l += surfaces[id].l
+                a += surfaces[id].a
+                b += surfaces[id].b
+                tone += colors[id].tone
+                region += regions[id]
+                complexity += colors[id].complexity
+            }
+            return RowProfile(Color(l / count, a / count, b / count), tone / count, region / count, complexity / count)
+        }
+
+        fun rowCost(row: Int): Double {
+            val cells = bounds(row)
+            val size = cells.count()
+            if (size == 0) return 0.0
+            var pairs = 0.0
+            var adjacent = 0.0
+            var rhythm = 0.0
+            var position = 0.0
+            for (p in cells) {
+                val id = order[p]
+                // All pairs, not just neighboring cells, discourage rows with unrelated ends.
+                for (q in p + 1..cells.last) {
+                    val other = order[q]
+                    val d = distance(id, other)
+                    val mixedRegion = if (regions[id] != regions[other]) {
+                        val gap = abs(regions[id] - regions[other])
+                        0.09 + 0.025 * gap
+                    } else 0.0
+                    pairs += d + 0.45 * d * d + mixedRegion
+                }
+                if (p < cells.last) adjacent += distance(id, order[p + 1])
+                if (p > cells.first && p < cells.last) {
+                    val a = surfaces[order[p - 1]].l
+                    val b = surfaces[id].l
+                    val c = surfaces[order[p + 1]].l
+                    rhythm += abs(a - b) + abs(b - c) - abs(a - c)
+                }
+                if (!identical) {
+                    position += 0.012 * abs(anchor[id] - row) / rows.coerceAtLeast(1)
+                    if (prior[id] >= 0) {
+                        val scaled = prior[id] * (n - 1.0) / (previous.size - 1).coerceAtLeast(1)
+                        position += 0.015 * abs(scaled - p) / n
+                    }
+                }
+            }
+            // Approximately 70:30 cohesion vs. continuity, normalized for row width.
+            return size * (0.68 * pairs / (size * (size - 1) / 2).coerceAtLeast(1) +
+                0.27 * adjacent / (size - 1).coerceAtLeast(1) +
+                0.05 * rhythm / (size - 2).coerceAtLeast(1)) + position
+        }
+
+        fun transition(row: Int): Double {
+            if (row < 0 || row >= rows - 1) return 0.0
+            val a = profile(row)
+            val b = profile(row + 1)
+            val reverseRegion = (a.region - b.region).coerceAtLeast(0.0)
+            // Evaluate row-to-row flow instead of optimizing vertical stripes.
+            return width * (0.12 * delta(a.color, b.color) + 0.04 * abs(a.tone - b.tone) +
+                0.025 * abs(a.complexity - b.complexity) + 0.06 * reverseRegion)
+        }
+        fun visual(): Double = (0 until rows).sumOf { rowCost(it) + transition(it) }
+        fun localVisual(affected: IntArray): Double {
+            val transitions = affected.flatMap { listOf(it - 1, it) }.distinct()
+            return affected.sumOf(::rowCost) + transitions.sumOf(::transition)
+        }
+
+        val groups = if (strength > 0.0) items.map(categories) else List(n) { emptySet<String>() }
+        val members = mutableMapOf<String, MutableList<Int>>()
+        for (id in groups.indices) for (group in groups[id]) members.getOrPut(group) { mutableListOf() }.add(id)
+        val related = Array(n) { id ->
+            groups[id].flatMap { members[it].orEmpty() }.distinct().filter { it != id }.toIntArray()
+        }
+        fun groupDistance(a: Int, b: Int): Double {
+            val p = positions[a]
+            val q = positions[b]
+            val r = abs(p / width - q / width)
+            val col = abs(p % width - q % width)
+            return (r * 1.6 + col * 0.48).coerceAtMost(6.0) / 6
+        }
+        fun groupCost(moved: IntArray): Double {
+            var score = 0.0
+            for (id in moved) for (other in related[id]) {
+                if (other in moved && other < id) continue
+                score += groupDistance(id, other) *
+                    (1.0 / related[id].size + 1.0 / related[other].size) * 0.5
+            }
+            return score
+        }
+
+        // A move consists of disjoint swaps; whole-row and short-block swaps can escape
+        // local minima that cannot be reached by a single icon swap.
+        fun proposal(random: Random, step: Int): List<Pair<Int, Int>> {
+            val i = random.nextInt(n)
+            if (rows > 1 && step % 13 == 0) {
+                val a = i / width
+                val b = random.nextInt(rows)
+                if (a != b && bounds(a).count() == bounds(b).count()) {
+                    return bounds(a).zip(bounds(b))
+                }
+            }
+            if (width >= 3 && step % 11 == 0) {
+                val row = bounds(i / width)
+                return row.zip(row.reversed()).take(row.count() / 2)
+            }
+            if (rows > 1 && width >= 2 && step % 7 == 0) {
+                val a = i / width
+                val b = random.nextInt(rows)
+                if (a != b) {
+                    val size = minOf(bounds(a).count(), bounds(b).count())
+                    if (size >= 2) {
+                        val k = random.nextInt(size - 1)
+                        return listOf(a * width + k to b * width + k, a * width + k + 1 to b * width + k + 1)
+                    }
+                }
+            }
+            val j = when {
+                step % 5 == 0 -> random.nextInt(n)
+                step % 3 == 0 -> bounds(i / width).let { random.nextInt(it.first, it.last + 1) }
+                else -> (i + random.nextInt(-2 * width, 2 * width + 1)).coerceIn(0, n - 1)
+            }
+            return if (i == j) emptyList() else listOf(i to j)
+        }
+
+        val maxRounds = (n * 65).coerceIn(350, 9000) / maxOf(1, width / 12)
+        fun improve(seed: IntArray, randomSeed: Int, rounds: Int, category: Boolean, limit: Double): IntArray {
+            load(seed)
+            val random = Random(randomSeed)
+            var currentVisual = visual()
+            val all = IntArray(n) { it }
+            var currentGroup = if (category) groupCost(all) else 0.0
+            val importance = if (category) strength * 1.8 else 0.0
+            var bestScore = currentVisual + importance * currentGroup
+            var best = order.copyOf()
             for (step in 0 until rounds) {
-                val i = random.nextInt(n)
-                val j = if (step % 8 == 0) random.nextInt(n) else
-                    (i + random.nextInt(-2 * width, 2 * width + 1)).coerceIn(0, n - 1)
-                if (i == j) continue
-                val before = localVisual(i, j)
-                val groupBefore = if (category) localCategory(i, j) else 0.0
-                swap(i, j)
-                val change = localVisual(i, j) - before
-                val groupChange = if (category) localCategory(i, j) - groupBefore else 0.0
-                if (change + strength * 1.4 * groupChange > 1e-9 ||
-                    (category && visualDrift + change > budget)) {
-                    swap(i, j)
-                } else if (category) visualDrift += change
+                val moves = proposal(random, step)
+                if (moves.isEmpty()) continue
+                val cells = moves.flatMap { listOf(it.first, it.second) }.distinct()
+                val affected = cells.map { it / width }.distinct().toIntArray()
+                val moved = cells.map { order[it] }.toIntArray()
+                val before = localVisual(affected)
+                val beforeGroup = if (category) groupCost(moved) else 0.0
+                moves.forEach { (i, j) -> swap(i, j) }
+                val nextVisual = currentVisual + localVisual(affected) - before
+                val nextGroup = currentGroup + if (category) groupCost(moved) - beforeGroup else 0.0
+                val change = nextVisual - currentVisual + importance * (nextGroup - currentGroup)
+                val progress = step.toDouble() / rounds.coerceAtLeast(1)
+                val temperature = if (progress < 0.80) 0.10 * (1 - progress / 0.80).pow(2) else 0.0
+                val accepted = nextVisual <= limit + 1e-8 &&
+                    (change <= 1e-10 || (temperature > 0 && random.nextDouble() < exp(-change / temperature)))
+                if (accepted) {
+                    currentVisual = nextVisual
+                    currentGroup = nextGroup
+                    val score = currentVisual + importance * currentGroup
+                    if (score < bestScore - 1e-9) {
+                        bestScore = score
+                        best = order.copyOf()
+                    }
+                } else moves.asReversed().forEach { (i, j) -> swap(i, j) }
+            }
+            return best
+        }
+
+        // Initial candidates all fill the drawer left-to-right; never use column-major seeds.
+        val seeds = mutableListOf(byRegion.toIntArray())
+        seeds.add(items.indices.sortedWith(compareBy<Int> { regions[it] }.thenBy { hueRank(surfaces[it]) }.thenByDescending { surfaces[it].l }).toIntArray())
+        seeds.add(items.indices.sortedWith(compareBy<Int> { regions[it] }.thenByDescending { surfaces[it].l }.thenBy { hueRank(colors[it].foreground) }).toIntArray())
+        seeds.add(items.indices.sortedWith(compareBy<Int> { if (colors[it].chroma < 0.035) 360.0 + (1 - colors[it].tone) * 90 else hueRank(Color(colors[it].light, colors[it].a, colors[it].b)) }.thenByDescending { colors[it].tone }).toIntArray())
+        // Greedy row formation from the strongest visual match to the entire current row.
+        if (n <= 350 && width > 1) {
+            val remaining = byRegion.toMutableList()
+            val greedy = mutableListOf<Int>()
+            while (remaining.isNotEmpty()) {
+                val row = mutableListOf(remaining.removeAt(0))
+                while (row.size < width && remaining.isNotEmpty()) {
+                    val best = remaining.indices.minByOrNull { index ->
+                        val id = remaining[index]
+                        row.sumOf { distance(it, id) + if (regions[it] == regions[id]) 0.0 else 0.12 } / row.size +
+                            0.025 * abs(anchor[id] - greedy.size / width) / rows
+                    } ?: 0
+                    row.add(remaining.removeAt(best))
+                }
+                greedy.addAll(row)
+            }
+            seeds.add(greedy.toIntArray())
+        }
+        if (previous.isNotEmpty()) {
+            seeds.add(items.indices.sortedBy { if (prior[it] >= 0) prior[it] else previous.size + anchor[it] }.toIntArray())
+        }
+        var best = seeds.first()
+        var bestCost = Double.POSITIVE_INFINITY
+        val distinctSeeds = seeds.distinctBy { it.toList() }
+        for ((index, seed) in distinctSeeds.withIndex()) {
+            load(seed)
+            val initial = visual()
+            if (initial < bestCost) {
+                bestCost = initial
+                best = seed
+            }
+            val candidate = improve(seed, 731 + index, maxOf(100, maxRounds / distinctSeeds.size), false, Double.POSITIVE_INFINITY)
+            load(candidate)
+            val score = visual()
+            if (score < bestCost - 1e-9) {
+                bestCost = score
+                best = candidate
             }
         }
-        val rounds = (n * 48).coerceIn(192, 12000)
-        optimize(false, rounds, 0.0)
-        if (strength > 0.0 && related.any { it.isNotEmpty() }) {
-            val visual = order.indices.sumOf { p ->
-                positionCost(p) + rhythm(p) +
-                    neighbors[p].sumOf { (q, w) -> if (q > p) w * distance(order[p], order[q]) else 0.0 }
-            }
-            // Category preference is soft: aesthetic cost cannot grow without bound.
-            optimize(true, rounds, maxOf(if (indistinguishable) n * 0.003 * strength else 0.0, visual * (0.02 + 0.18 * strength)))
+        best = improve(best, 821, maxRounds / 2, false, Double.POSITIVE_INFINITY)
+        load(best)
+        if (strength > 0 && related.any { it.isNotEmpty() }) {
+            val baseline = visual()
+            // Keep an explicit ceiling on total visual degradation, regardless of category count.
+            val budget = baseline * (0.01 + 0.12 * strength)
+            best = improve(best, 911, maxRounds, true, baseline + budget)
         }
-        return order.map { items[it] }
+        return best.map { items[it] }
     }
 }
